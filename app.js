@@ -1,0 +1,389 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut }
+  from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { initializeFirestore, persistentLocalCache, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc }
+  from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+/* Firebase web config: public identifiers, protected by Firestore rules (owner-only). */
+const firebaseConfig = {
+  apiKey: 'AIzaSyCja5yEEiEYjxKI8c_VB88UhJA8a5AHHyA',
+  authDomain: 'places-saver-app.firebaseapp.com',
+  projectId: 'places-saver-app',
+  storageBucket: 'places-saver-app.firebasestorage.app',
+  messagingSenderId: '345099078366',
+  appId: '1:345099078366:web:229cd5cab75de98fb9504f'
+};
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+let db;
+try { db = initializeFirestore(fb, { localCache: persistentLocalCache() }); }
+catch { db = initializeFirestore(fb, {}); }
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const show = id => { for (const s of ['#loading','#signin','#keySetup','#app']) $(s).classList.toggle('hidden', s !== id); };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+const fmtDate = s => { if (!s) return ''; const [y,m,d] = s.split('-'); return d ? `${+d}.${+m}.${y}` : s; };
+const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function toast(t){ const el = document.createElement('div'); el.className='toast'; el.textContent=t; document.body.append(el); setTimeout(()=>el.remove(), 2600); }
+
+const DEFAULT_CATS = [
+  { n:'מסעדה', c:'#ff5a3c', e:'🍽️', t:['restaurant','meal_takeaway','meal_delivery','food','fast_food_restaurant','pizza_restaurant','sushi_restaurant','hamburger_restaurant'] },
+  { n:'בית קפה', c:'#a0632b', e:'☕', t:['cafe','coffee_shop','bakery','tea_house','dessert_shop','ice_cream_shop'] },
+  { n:'בר', c:'#8a3ffc', e:'🍸', t:['bar','night_club','pub','wine_bar'] },
+  { n:'חוף', c:'#0aa2c0', e:'🏖️', t:['beach'] },
+  { n:'טבע', c:'#2f9e44', e:'🌳', t:['park','natural_feature','national_park','hiking_area','campground','garden'] },
+  { n:'אטרקציה', c:'#f59f00', e:'🎡', t:['tourist_attraction','museum','art_gallery','amusement_park','zoo','aquarium','movie_theater','performing_arts_theater'] },
+  { n:'מלון', c:'#3b5bdb', e:'🏨', t:['lodging','hotel','hostel'] },
+  { n:'קניות', c:'#d6336c', e:'🛍️', t:['shopping_mall','store','market','clothing_store','book_store'] },
+  { n:'אחר', c:'#6b7b88', e:'📍', t:[] }
+];
+let customCats = [];
+const allCats = () => [...DEFAULT_CATS, ...customCats.map(n => ({ n, c: hashColor(n), e:'⭐', t:[] }))];
+function hashColor(n){ let h=0; for (const ch of n) h=(h*31+ch.charCodeAt(0))%360; return `hsl(${h} 65% 46%)`; }
+const catOf = n => allCats().find(c => c.n === n) || DEFAULT_CATS.at(-1);
+function guessCat(types=[]){ for (const c of DEFAULT_CATS) if (c.t.some(t => types.includes(t))) return c.n; return 'אחר'; }
+function gmapsLink(p){
+  if (p.gmapsUrl) return p.gmapsUrl;
+  if (p.placeId) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name||'place')}&query_place_id=${encodeURIComponent(p.placeId)}`;
+  return `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+}
+
+/* ---------- state ---------- */
+let user = null, places = [], photoCache = new Map(), unsub = null;
+let mapsKey = '', gm = null, map = null, markers = new Map(), geocoder = null, sessionToken = null;
+let activeCat = 'הכל';
+
+/* ---------- auth ---------- */
+const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ prompt: 'select_account' });
+$('#signinBtn').onclick = async () => {
+  $('#signinMsg').textContent = '';
+  try { await signInWithPopup(auth, provider); }
+  catch (e) {
+    if (['auth/popup-blocked','auth/operation-not-supported-in-this-environment','auth/cancelled-popup-request'].includes(e.code)) {
+      try { await signInWithRedirect(auth, provider); } catch (e2) { $('#signinMsg').textContent = 'ההתחברות נכשלה: ' + e2.code; }
+    } else if (e.code !== 'auth/popup-closed-by-user') $('#signinMsg').textContent = 'ההתחברות נכשלה: ' + e.code;
+  }
+};
+getRedirectResult(auth).catch(e => { $('#signinMsg').textContent = 'ההתחברות נכשלה: ' + e.code; });
+
+onAuthStateChanged(auth, async u => {
+  user = u;
+  if (unsub) { unsub(); unsub = null; }
+  if (!u) { show('#signin'); return; }
+  show('#loading');
+  $('#whoami').textContent = u.email || '';
+  const settingsRef = doc(db, 'users', u.uid, 'settings', 'app');
+  let s = {};
+  try { const snap = await getDoc(settingsRef); s = snap.exists() ? snap.data() : {}; } catch {}
+  customCats = Array.isArray(s.cats) ? s.cats : [];
+  mapsKey = s.mapsKey || localStorage.getItem('mapsKey') || '';
+  if (!mapsKey) { show('#keySetup'); return; }
+  startApp();
+});
+
+/* ---------- maps key setup ---------- */
+$('#keySave').onclick = async () => {
+  const k = $('#keyIn').value.trim();
+  if (!/^AIza[0-9A-Za-z_\-]{30,}$/.test(k)) { $('#keyMsg').textContent = 'זה לא נראה כמו מפתח של גוגל (מתחיל ב-AIza).'; return; }
+  mapsKey = k;
+  try { localStorage.setItem('mapsKey', k); } catch {}
+  try { await setDoc(doc(db, 'users', user.uid, 'settings', 'app'), { mapsKey: k }, { merge: true }); } catch {}
+  location.reload();
+};
+$('#changeKey').onclick = async () => {
+  try { localStorage.removeItem('mapsKey'); } catch {}
+  try { await setDoc(doc(db, 'users', user.uid, 'settings', 'app'), { mapsKey: '' }, { merge: true }); } catch {}
+  location.reload();
+};
+
+/* ---------- app start ---------- */
+let started = false;
+async function startApp(){
+  show('#app');
+  if (started) return; started = true;
+  try { await loadMaps(mapsKey); } catch (e) { toast('המפה לא נטענה. בדוק את המפתח בהגדרות.'); console.error(e); }
+  const col = collection(db, 'users', user.uid, 'places');
+  unsub = onSnapshot(col, snap => {
+    places = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    places.sort((a,b) => (b.visited||'').localeCompare(a.visited||'') || (b.created||0) - (a.created||0));
+    render();
+  }, e => { console.error(e); toast('שגיאה בטעינת המקומות'); });
+}
+
+/* ---------- Google Maps ---------- */
+function loadMaps(key){
+  // Google's dynamic library loader (inline bootstrap).
+  (g=>{var h,a,k,p="The Google Maps JavaScript API",c="google",l="importLibrary",q="__ib__",m=document,b=window;b=b[c]||(b[c]={});var d=b.maps||(b.maps={}),r=new Set,e=new URLSearchParams,u=()=>h||(h=new Promise(async(f,n)=>{await (a=m.createElement("script"));e.set("libraries",[...r]+"");for(k in g)e.set(k.replace(/[A-Z]/g,t=>"_"+t[0].toLowerCase()),g[k]);e.set("callback",c+".maps."+q);a.src=`https://maps.${c}apis.com/maps/api/js?`+e;d[q]=f;a.onerror=()=>h=n(Error(p+" could not load."));a.nonce=m.querySelector("script[nonce]")?.nonce||"";m.head.append(a)}));d[l]?console.warn(p+" only loads once. Ignoring:",g):d[l]=(f,...n)=>r.add(f)&&u().then(()=>d[l](f,...n))})
+  ({ key, v: 'weekly', language: 'he', region: 'IL' });
+  return initMap();
+}
+async function initMap(){
+  const { Map } = await google.maps.importLibrary('maps');
+  await google.maps.importLibrary('places');
+  await google.maps.importLibrary('geocoding');
+  gm = google.maps;
+  geocoder = new gm.Geocoder();
+  map = new Map($('#map'), {
+    center: { lat: 32.0853, lng: 34.7818 }, zoom: 13,
+    mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
+    clickableIcons: true, gestureHandling: 'greedy'
+  });
+  map.addListener('click', async ev => {
+    if (ev.placeId) { ev.stop(); openFromPlaceId(ev.placeId); return; }
+    const lat = ev.latLng.lat(), lng = ev.latLng.lng();
+    openNewAt(lat, lng);
+  });
+  window.__mapReady = true;
+}
+function pinIcon(color){
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="40" viewBox="0 0 30 40"><path d="M15 1C7.3 1 1 7.1 1 14.7 1 25 15 39 15 39s14-14 14-24.3C29 7.1 22.7 1 15 1z" fill="${color}" stroke="#fff" stroke-width="2"/><circle cx="15" cy="15" r="5.5" fill="#fff"/></svg>`;
+  return { url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg), scaledSize: new gm.Size(30, 40), anchor: new gm.Point(15, 39) };
+}
+function renderMarkers(){
+  if (!map) return;
+  const seen = new Set();
+  for (const p of places) {
+    if (!isFinite(p.lat) || !isFinite(p.lng)) continue;
+    seen.add(p.id);
+    let m = markers.get(p.id);
+    const color = catOf(p.cat).c;
+    if (!m) { m = new gm.Marker({ map }); m.addListener('click', () => openExisting(p.id)); markers.set(p.id, m); }
+    m.setPosition({ lat: p.lat, lng: p.lng }); m.setTitle(p.name || ''); m.setIcon(pinIcon(color));
+  }
+  for (const [id, m] of markers) if (!seen.has(id)) { m.setMap(null); markers.delete(id); }
+}
+function fitAll(){
+  if (!map) return;
+  const pts = places.filter(p => isFinite(p.lat) && isFinite(p.lng));
+  if (!pts.length) return;
+  if (pts.length === 1) { map.setCenter({ lat: pts[0].lat, lng: pts[0].lng }); map.setZoom(15); return; }
+  const b = new gm.LatLngBounds(); pts.forEach(p => b.extend({ lat: p.lat, lng: p.lng })); map.fitBounds(b, 60);
+}
+$('#fitBtn').onclick = fitAll;
+
+/* ---------- search (Places API New: autocomplete) ---------- */
+let searchTimer = 0, searchSeq = 0;
+$('#q').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); });
+$('#q').addEventListener('focus', () => { if ($('#q').value.trim()) runSearch(); });
+document.addEventListener('click', e => { if (!e.target.closest('.searchbar')) $('#sugg').classList.add('hidden'); });
+async function runSearch(){
+  const input = $('#q').value.trim();
+  const box = $('#sugg');
+  if (!input || !gm) { box.classList.add('hidden'); return; }
+  const seq = ++searchSeq;
+  try {
+    if (!sessionToken) sessionToken = new gm.places.AutocompleteSessionToken();
+    const req = { input, sessionToken, language: 'he', region: 'il' };
+    if (map) req.origin = map.getCenter();
+    if (map && map.getBounds()) req.locationBias = map.getBounds();
+    const { suggestions } = await gm.places.AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
+    if (seq !== searchSeq) return;
+    const preds = suggestions.map(s => s.placePrediction).filter(Boolean).slice(0, 6);
+    box.innerHTML = preds.length ? preds.map((p, i) =>
+      `<button type="button" data-i="${i}" role="option"><b>${esc(p.mainText?.text || p.text?.text)}</b><small>${esc(p.secondaryText?.text || '')}</small></button>`).join('')
+      : '<button type="button" disabled>לא נמצא. נסה ניסוח אחר.</button>';
+    box.classList.remove('hidden');
+    box.onclick = e => {
+      const b = e.target.closest('button[data-i]'); if (!b) return;
+      const pred = preds[+b.dataset.i];
+      box.classList.add('hidden'); $('#q').value = ''; $('#q').blur();
+      openFromPlace(pred.toPlace());
+    };
+  } catch (e) { console.error(e); box.innerHTML = '<button type="button" disabled>החיפוש נכשל. בדוק את המפתח בהגדרות.</button>'; box.classList.remove('hidden'); }
+}
+const FIELDS = ['id','displayName','formattedAddress','location','types','photos','googleMapsURI'];
+async function openFromPlaceId(id){ openFromPlace(new gm.places.Place({ id })); }
+async function openFromPlace(place){
+  try {
+    await place.fetchFields({ fields: FIELDS });
+    sessionToken = null;
+    const existing = places.find(p => p.placeId && p.placeId === place.id);
+    if (existing) { openExisting(existing.id); toast('המקום הזה כבר שמור אצלך'); return; }
+    const lat = place.location.lat(), lng = place.location.lng();
+    if (map) { map.panTo({ lat, lng }); if (map.getZoom() < 15) map.setZoom(16); }
+    let gphoto = '';
+    try { if (place.photos?.length) gphoto = place.photos[0].getURI({ maxWidth: 900 }); } catch {}
+    openForm({
+      id: null, name: place.displayName || '', address: place.formattedAddress || '', lat, lng,
+      placeId: place.id, gmapsUrl: place.googleMapsURI || '', gphoto, cat: guessCat(place.types || []),
+      rating: 0, visited: today(), note: '', photoIds: []
+    });
+  } catch (e) { console.error(e); toast('לא הצלחתי לטעון את פרטי המקום'); }
+}
+async function openNewAt(lat, lng){
+  let address = '';
+  try { const r = await geocoder.geocode({ location: { lat, lng }, language: 'he' }); address = r.results?.[0]?.formatted_address || ''; } catch {}
+  openForm({ id: null, name: '', address, lat, lng, placeId: '', gmapsUrl: '', gphoto: '', cat: 'אחר', rating: 0, visited: today(), note: '', photoIds: [] });
+}
+$('#hereBtn').onclick = () => {
+  if (!navigator.geolocation) { toast('אין גישה למיקום בדפדפן הזה'); return; }
+  $('#hereBtn').disabled = true;
+  navigator.geolocation.getCurrentPosition(pos => {
+    $('#hereBtn').disabled = false;
+    const { latitude: lat, longitude: lng } = pos.coords;
+    if (map) { map.setCenter({ lat, lng }); map.setZoom(17); }
+    openNewAt(lat, lng);
+  }, err => { $('#hereBtn').disabled = false; toast(err.code === 1 ? 'צריך לאשר גישה למיקום בהגדרות' : 'לא הצלחתי למצוא את המיקום'); },
+  { enableHighAccuracy: true, timeout: 15000 });
+};
+
+/* ---------- list ---------- */
+function render(){
+  $('#count').textContent = places.length ? `· ${places.length}` : '';
+  renderMarkers();
+  const cats = ['הכל', ...allCats().map(c => c.n).filter(n => places.some(p => p.cat === n))];
+  if (!cats.includes(activeCat)) activeCat = 'הכל';
+  $('#chips').innerHTML = cats.map(n => `<button type="button" aria-pressed="${n===activeCat}" data-c="${esc(n)}">${n==='הכל'?'הכל':`<span class="dot" style="background:${catOf(n).c}"></span>${esc(n)}`} (${n==='הכל'?places.length:places.filter(p=>p.cat===n).length})</button>`).join('');
+  const f = $('#filterQ').value.trim().toLowerCase();
+  const list = places.filter(p => (activeCat==='הכל' || p.cat===activeCat) &&
+    (!f || [p.name,p.address,p.note,p.cat].some(x => (x||'').toLowerCase().includes(f))));
+  $('#list').innerHTML = list.length ? list.map(p => {
+    const c = catOf(p.cat);
+    const img = p.thumb || p.gphoto;
+    return `<button type="button" class="card" data-id="${esc(p.id)}">
+      ${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer-when-downgrade">` : `<span class="ph">${c.e}</span>`}
+      <span style="flex:1;min-width:0"><b>${esc(p.name || 'בלי שם')}</b>
+      <small><span class="dot" style="background:${c.c}"></span>${esc(p.cat)}${p.rating?` · ${'★'.repeat(p.rating)}`:''}${p.visited?` · ${fmtDate(p.visited)}`:''}</small>
+      ${p.note ? `<small style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.note)}</small>` : ''}</span></button>`;
+  }).join('') : `<p class="empty">${places.length ? 'אין תוצאות' : 'עוד לא שמרת מקומות. חפש מקום למעלה או לחץ "שמור איפה שאני".'}</p>`;
+}
+$('#chips').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; activeCat = b.dataset.c; render(); };
+$('#filterQ').oninput = render;
+$('#list').onclick = e => { const b = e.target.closest('.card'); if (b) openExisting(b.dataset.id); };
+function setTab(t){
+  $('#tabMap').setAttribute('aria-selected', t==='map'); $('#tabList').setAttribute('aria-selected', t==='list');
+  $('#mapView').classList.toggle('hidden', t!=='map'); $('#listView').classList.toggle('hidden', t!=='list');
+}
+$('#tabMap').onclick = () => setTab('map'); $('#tabList').onclick = () => setTab('list');
+
+/* ---------- place form ---------- */
+let draft = null, draftPhotos = [], removedPhotos = [];
+function fillCats(sel){
+  $('#fCat').innerHTML = allCats().map(c => `<option value="${esc(c.n)}">${c.e} ${esc(c.n)}</option>`).join('');
+  $('#fCat').value = sel;
+}
+function drawStars(){
+  $('#fStars').innerHTML = [1,2,3,4,5].map(i => `<button type="button" data-s="${i}" class="${i<=draft.rating?'on':''}" aria-label="${i} כוכבים">★</button>`).join('');
+}
+$('#fStars').onclick = e => { const b = e.target.closest('button[data-s]'); if (!b) return; const s = +b.dataset.s; draft.rating = draft.rating === s ? 0 : s; drawStars(); };
+function drawPhotos(){
+  $('#fPhotos').innerHTML = draftPhotos.map((ph, i) => `<figure><img src="${esc(ph.data)}" alt=""><button type="button" data-rm="${i}" aria-label="הסר">✕</button></figure>`).join('');
+}
+$('#fPhotos').onclick = e => { const b = e.target.closest('button[data-rm]'); if (!b) return; const [ph] = draftPhotos.splice(+b.dataset.rm, 1); if (ph.id) removedPhotos.push(ph.id); drawPhotos(); };
+function openForm(p){
+  draft = { ...p }; draftPhotos = []; removedPhotos = [];
+  $('#fTitle').textContent = p.id ? (p.name || 'מקום') : 'שמור מקום';
+  $('#fName').value = p.name || '';
+  $('#fAddrShow').textContent = p.address || '';
+  fillCats(p.cat || 'אחר');
+  $('#fDate').value = p.visited || '';
+  $('#fNote').value = p.note || '';
+  $('#fGphoto').classList.toggle('hidden', !p.gphoto); if (p.gphoto) $('#fGphoto').src = p.gphoto;
+  $('#fGmaps').href = gmapsLink(p);
+  $('#fDelete').classList.toggle('hidden', !p.id);
+  $('#fMsg').textContent = '';
+  drawStars(); drawPhotos();
+  $('#placeDlg').showModal();
+  if (!p.id && !p.name) setTimeout(() => $('#fName').focus(), 50);
+  if (p.id && p.photoIds?.length) loadPhotos(p);
+}
+async function loadPhotos(p){
+  $('#fMsg').textContent = 'טוען תמונות…';
+  try {
+    const snaps = await Promise.all(p.photoIds.map(id => photoCache.has(id) ? null : getDoc(doc(db, 'users', user.uid, 'photos', id))));
+    snaps.forEach((s, i) => { if (s && s.exists()) photoCache.set(p.photoIds[i], s.data().data); });
+    if (draft && draft.id === p.id) {
+      draftPhotos = p.photoIds.filter(id => photoCache.has(id)).map(id => ({ id, data: photoCache.get(id) }));
+      drawPhotos(); $('#fMsg').textContent = '';
+    }
+  } catch { $('#fMsg').textContent = 'לא הצלחתי לטעון את התמונות'; }
+}
+function openExisting(id){ const p = places.find(x => x.id === id); if (p) openForm(p); }
+$('#fCancel').onclick = () => $('#placeDlg').close();
+$('#newCat').onclick = async () => {
+  const n = (prompt('שם הקטגוריה החדשה') || '').trim().slice(0, 30);
+  if (!n) return;
+  if (!allCats().some(c => c.n === n)) {
+    customCats.push(n);
+    try { await setDoc(doc(db, 'users', user.uid, 'settings', 'app'), { cats: customCats }, { merge: true }); } catch {}
+  }
+  fillCats(n);
+};
+$('#addPhoto').onclick = () => $('#fileIn').click();
+$('#fileIn').onchange = async () => {
+  const files = [...$('#fileIn').files]; $('#fileIn').value = '';
+  $('#fMsg').textContent = 'מכין תמונות…';
+  for (const f of files) {
+    try { draftPhotos.push({ id: null, data: await compress(f, 1200, 650_000) }); } catch { toast('תמונה אחת לא נטענה'); }
+  }
+  drawPhotos(); $('#fMsg').textContent = '';
+};
+async function compress(file, maxSide, maxBytes){
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  let src = bmp, w, h;
+  if (!src) { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }); }
+  w = src.width; h = src.height;
+  const s = Math.min(1, maxSide / Math.max(w, h)); w = Math.round(w*s); h = Math.round(h*s);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(src, 0, 0, w, h);
+  let q = 0.78, out = cv.toDataURL('image/jpeg', q);
+  while (out.length * 0.75 > maxBytes && q > 0.35) { q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
+  return out;
+}
+async function thumbOf(dataUrl){
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = dataUrl; });
+  const s = 160 / Math.max(im.width, im.height), cv = document.createElement('canvas');
+  cv.width = Math.round(im.width*s); cv.height = Math.round(im.height*s);
+  cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.7);
+}
+$('#placeForm').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('#fName').value.trim();
+  if (!name) { $('#fMsg').textContent = 'צריך לתת שם למקום'; $('#fName').focus(); return; }
+  $('#fSave').disabled = true; $('#fMsg').textContent = 'שומר…';
+  try {
+    const id = draft.id || newId();
+    const photoIds = [];
+    for (const ph of draftPhotos) {
+      if (!ph.id) { ph.id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2,6); await setDoc(doc(db, 'users', user.uid, 'photos', ph.id), { place: id, data: ph.data }); photoCache.set(ph.id, ph.data); }
+      photoIds.push(ph.id);
+    }
+    for (const rid of removedPhotos) { try { await deleteDoc(doc(db, 'users', user.uid, 'photos', rid)); } catch {} }
+    const thumb = draftPhotos.length ? await thumbOf(draftPhotos[0].data) : '';
+    const data = {
+      name, cat: $('#fCat').value, note: $('#fNote').value.trim(), visited: $('#fDate').value,
+      rating: draft.rating || 0, address: draft.address || '', lat: draft.lat ?? null, lng: draft.lng ?? null,
+      placeId: draft.placeId || '', gmapsUrl: draft.gmapsUrl || '', gphoto: draft.gphoto || '',
+      photoIds, thumb, created: draft.created || Date.now(), updated: Date.now()
+    };
+    await setDoc(doc(db, 'users', user.uid, 'places', id), data);
+    $('#placeDlg').close(); toast('נשמר ✓');
+  } catch (err) { console.error(err); $('#fMsg').textContent = 'השמירה נכשלה: ' + (err.code || err.message); }
+  finally { $('#fSave').disabled = false; }
+};
+$('#fDelete').onclick = async () => {
+  if (!draft?.id) return;
+  if (!confirm('למחוק את המקום?')) return;
+  try {
+    for (const pid of draft.photoIds || []) { try { await deleteDoc(doc(db, 'users', user.uid, 'photos', pid)); } catch {} }
+    await deleteDoc(doc(db, 'users', user.uid, 'places', draft.id));
+    $('#placeDlg').close(); toast('נמחק');
+  } catch { $('#fMsg').textContent = 'המחיקה נכשלה'; }
+};
+
+/* ---------- menu ---------- */
+$('#menuBtn').onclick = () => $('#menuDlg').showModal();
+$('#menuClose').onclick = () => $('#menuDlg').close();
+$('#signoutBtn').onclick = async () => { $('#menuDlg').close(); try { localStorage.removeItem('mapsKey'); } catch {} await signOut(auth); location.reload(); };
+$('#exportBtn').onclick = () => {
+  const data = JSON.stringify({ exported: new Date().toISOString(), places: places.map(({ thumb, ...p }) => p) }, null, 2);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = `places-backup-${today()}.json`; a.click();
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
