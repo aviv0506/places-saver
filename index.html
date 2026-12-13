@@ -17,7 +17,7 @@
 :root{--bg:#f6f3ec;--ink:#15232d;--soft:#5d6b75;--card:#fff;--line:#e4dccd;--deep:#0b5d6b;--acc:#ff5a3c;--r:14px}
 @media (prefers-color-scheme:dark){:root{--bg:#0c1a24;--ink:#eef3f6;--soft:#9fb2bf;--card:#132837;--line:#25425a;--deep:#5fd0dc}}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;position:fixed;inset:0;width:100%;touch-action:manipulation}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Arial,sans-serif;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 14px}
@@ -26,13 +26,13 @@ textarea{min-height:80px;resize:vertical}
 .pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
 .ghost{background:transparent}
 .hidden{display:none!important}
-.screen{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px;text-align:center;gap:16px}
+.screen{height:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px;text-align:center;gap:16px}
 .screen h1{font-size:34px;margin:0}
 .screen p{margin:0;color:var(--soft);max-width:420px}
 .screen .box{width:100%;max-width:420px;display:flex;flex-direction:column;gap:10px;text-align:start}
 .screen ol{margin:0;padding-inline-start:20px;color:var(--soft);text-align:start}
 
-#app{display:flex;flex-direction:column;height:100%}
+#app{display:flex;flex-direction:column;height:100%;height:100dvh;overflow:hidden;max-width:100vw}
 header{background:var(--deep);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;display:flex;align-items:center;gap:10px}
 @media (prefers-color-scheme:dark){header{color:#062029}}
 header h1{margin:0;font-size:22px;flex:1}
@@ -56,13 +56,15 @@ header button{background:rgba(255,255,255,.18);border:0;color:inherit;min-height
 .tabs{display:flex;gap:6px;padding:8px 12px 0}
 .tabs button{flex:1;border-radius:12px 12px 0 0;border-bottom:0}
 .tabs button[aria-selected=true]{background:var(--deep);color:#fff;border-color:var(--deep)}
-main{flex:1;position:relative;min-height:0}
+main{flex:1;position:relative;min-height:0;overflow:hidden}
+#map{touch-action:none}
 #mapView,#listView{position:absolute;inset:0}
 #map{position:absolute;inset:0}
 .fabs{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 16px);inset-inline:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;pointer-events:none}
 .fabs button{pointer-events:auto;box-shadow:0 3px 10px rgba(0,0,0,.2)}
-#listView{overflow:auto;padding:10px 12px calc(env(safe-area-inset-bottom) + 20px)}
-.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+#listView{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:10px 12px calc(env(safe-area-inset-bottom) + 20px)}
+.chips{display:flex;gap:6px;overflow-x:auto;overscroll-behavior-x:contain;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
 .chips button{white-space:nowrap;min-height:36px;border-radius:999px;font-size:14px}
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .filter{margin-bottom:10px}
@@ -74,16 +76,28 @@ main{flex:1;position:relative;min-height:0}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:6px;vertical-align:middle}
 .empty{color:var(--soft);text-align:center;padding:40px 10px}
 
-dialog{border:0;padding:0;width:min(560px,100%);max-height:92vh;border-radius:20px 20px 0 0;margin:auto auto 0;background:var(--bg);color:var(--ink)}
+dialog{border:0;padding:0;width:min(560px,100%);max-width:100vw;max-height:92vh;max-height:92dvh;overflow:hidden;border-radius:20px 20px 0 0;margin:auto auto 0;background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 @media (min-width:700px){dialog{border-radius:20px;margin:auto}}
-.sheet{padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:flex;flex-direction:column;gap:12px;overflow:auto;max-height:92vh}
+.sheet{padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:flex;flex-direction:column;gap:12px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;max-height:92vh;max-height:92dvh}
+.fld{font-size:14px;color:var(--soft);display:flex;flex-direction:column;gap:4px}
+.catpick{display:flex;flex-wrap:wrap;gap:6px}
+.catpick button{min-height:40px;border-radius:999px;font-size:15px;padding:0 12px}
+.catpick button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.catpick .add{border-style:dashed;color:var(--acc);border-color:var(--acc);font-weight:700}
+.catrow{display:flex;gap:8px;align-items:center}
+.catrow span{flex:1}
+.catrow button{min-height:38px}
+.emojis{display:flex;flex-wrap:wrap;gap:6px}
+.emojis button{font-size:22px;min-height:44px;min-width:44px;padding:0}
+.emojis button[aria-pressed=true]{outline:3px solid var(--acc)}
 .sheet h2{margin:0;font-size:22px}
 .sheet label{font-size:14px;color:var(--soft);display:flex;flex-direction:column;gap:4px}
 .row{display:flex;gap:8px;align-items:center}
 .row>*{flex:1}
-.stars{display:flex;gap:2px;direction:ltr;justify-content:flex-end}
-.stars button{border:0;background:transparent;font-size:28px;min-height:40px;padding:0 4px;color:#c9c1b2}
+.stars{display:flex;gap:4px;direction:rtl;justify-content:flex-start}
+.stars button{border:0;background:transparent;font-size:34px;line-height:1;min-height:52px;min-width:52px;padding:0;color:#c9c1b2;touch-action:manipulation}
+.stars button *{pointer-events:none}
 .stars button.on{color:#f5a623}
 .photos{display:flex;gap:8px;overflow-x:auto}
 .photos figure{margin:0;position:relative;flex:0 0 auto}
@@ -158,6 +172,7 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
     <button type="button" role="tab" id="tabMap" aria-selected="true">🗺️ מפה</button>
     <button type="button" role="tab" id="tabList" aria-selected="false">📋 רשימה</button>
   </div>
+  <div class="chips" id="chips"></div>
   <main>
     <div id="mapView">
       <div id="map"></div>
@@ -168,7 +183,6 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
     </div>
     <div id="listView" class="hidden">
       <input id="filterQ" class="filter" type="search" placeholder="סנן לפי שם, כתובת או הערה">
-      <div class="chips" id="chips"></div>
       <div id="list"></div>
     </div>
   </main>
@@ -179,15 +193,15 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   <h2 id="fTitle">מקום חדש</h2>
   <p class="addr" id="fAddrShow"></p>
   <label>שם<input id="fName" required maxlength="120"></label>
-  <label>קטגוריה
-    <div class="row"><select id="fCat"></select><button type="button" id="newCat" style="flex:0 0 auto">+ חדשה</button></div>
-  </label>
-  <label>דירוג<div class="stars" id="fStars"></div></label>
+  <div class="fld"><span>קטגוריה</span>
+    <div class="catpick" id="fCats"></div>
+  </div>
+  <div class="fld"><span>דירוג</span><div class="stars" id="fStars" role="radiogroup" aria-label="דירוג"></div></div>
   <label>תאריך ביקור<input id="fDate" type="date"></label>
   <label>הערה<textarea id="fNote" maxlength="2000" placeholder="מה הזמנתם, עם מי הייתם, מה כדאי לזכור…"></textarea></label>
-  <label>התמונות שלי
+  <div class="fld"><span>התמונות שלי</span>
     <div class="photos" id="fPhotos"></div>
-  </label>
+  </div>
   <div class="row"><button type="button" id="addPhoto">📷 הוסף תמונות</button></div>
   <input type="file" id="fileIn" accept="image/*" multiple class="hidden">
   <p class="msg" id="fMsg"></p>
@@ -204,11 +218,30 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
 <dialog id="menuDlg"><div class="sheet">
   <h2>הגדרות</h2>
   <p class="msg" id="whoami"></p>
+  <button type="button" id="catsBtn">🏷️ הקטגוריות שלי</button>
   <button type="button" id="helpShareBtn">📲 הוספה מגוגל מפס באייפון</button>
   <button type="button" id="exportBtn">⬇️ גיבוי (הורד קובץ)</button>
   <button type="button" id="changeKey">🔑 החלף מפתח Google Maps</button>
   <button type="button" id="signoutBtn">התנתק</button>
   <button type="button" class="ghost" id="menuClose">סגור</button>
+</div></dialog>
+
+<dialog id="catDlg"><form method="dialog" class="sheet" id="catForm">
+  <h2 id="catTitle">קטגוריה חדשה</h2>
+  <label>שם<input id="catName" maxlength="30" placeholder="למשל: גלידריה, מקום לדייט"></label>
+  <div class="fld"><span>אימוג'י</span><div class="emojis" id="catEmojis"></div></div>
+  <div class="actions">
+    <button type="button" class="ghost" id="catCancel">ביטול</button>
+    <button type="submit" class="pri">שמור</button>
+  </div>
+</form></dialog>
+
+<dialog id="catsDlg"><div class="sheet">
+  <h2>🏷️ הקטגוריות שלי</h2>
+  <p class="msg">קטגוריות קבועות: מסעדה, בית קפה, בר, חוף, טבע, אטרקציה, מלון, קניות, אחר.</p>
+  <div id="catsList" style="display:flex;flex-direction:column;gap:8px"></div>
+  <button type="button" class="pri" id="catsAdd">+ קטגוריה חדשה</button>
+  <button type="button" class="ghost" id="catsClose">סגור</button>
 </div></dialog>
 
 <dialog id="pickDlg"><div class="sheet">
@@ -243,7 +276,7 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   <button type="button" class="pri" id="helpClose">הבנתי</button>
 </div></dialog>
 
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=9"></script>
 <script nomodule>window.__showErr && window.__showErr("הדפדפן ישן מדי לאתר הזה. עדכן את האייפון או פתח בספארי.");</script>
 </body>
 </html>

@@ -40,11 +40,19 @@ const DEFAULT_CATS = [
   { n:'קניות', c:'#d6336c', e:'🛍️', t:['shopping_mall','store','market','clothing_store','book_store'] },
   { n:'אחר', c:'#6b7b88', e:'📍', t:[] }
 ];
-let customCats = [];
-const allCats = () => [...DEFAULT_CATS, ...customCats.map(n => ({ n, c: hashColor(n), e:'⭐', t:[] }))];
+let customCats = []; // [{n, e}]
+const normCats = a => (Array.isArray(a) ? a : []).map(x => typeof x === 'string' ? { n: x, e: '⭐' } : (x && x.n ? { n: String(x.n), e: x.e || '⭐' } : null)).filter(Boolean);
+const allCats = () => [...DEFAULT_CATS, ...customCats.map(x => ({ n: x.n, c: hashColor(x.n), e: x.e || '⭐', t:[], custom: true }))];
+const saveCats = () => setDoc(doc(db, 'users', user.uid, 'settings', 'app'), { cats: customCats }, { merge: true }).catch(() => toast('השמירה נכשלה, נסה שוב'));
 function hashColor(n){ let h=0; for (const ch of n) h=(h*31+ch.charCodeAt(0))%360; return `hsl(${h} 65% 46%)`; }
 const catOf = n => allCats().find(c => c.n === n) || DEFAULT_CATS.at(-1);
-function guessCat(types=[]){ for (const c of DEFAULT_CATS) if (c.t.some(t => types.includes(t))) return c.n; return 'אחר'; }
+function guessCat(types=[]){
+  const order = ['בר','בית קפה','מסעדה','חוף','טבע','אטרקציה','מלון','קניות'];
+  for (const n of order) { const c = DEFAULT_CATS.find(x => x.n === n); if (c.t.some(t => types.includes(t))) return n; }
+  if (types.some(t => /_restaurant$/.test(t))) return 'מסעדה';
+  if (types.some(t => /bar$|pub/.test(t))) return 'בר';
+  return 'אחר';
+}
 function gmapsLink(p){
   if (p.gmapsUrl) return p.gmapsUrl;
   if (p.placeId) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name||'place')}&query_place_id=${encodeURIComponent(p.placeId)}`;
@@ -117,7 +125,7 @@ onAuthStateChanged(auth, async u => {
   const settingsRef = doc(db, 'users', u.uid, 'settings', 'app');
   let s = {};
   try { const snap = await Promise.race([getDoc(settingsRef), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]); s = snap.exists() ? snap.data() : {}; } catch {}
-  customCats = Array.isArray(s.cats) ? s.cats : [];
+  customCats = normCats(s.cats);
   mapsKey = s.mapsKey || localStorage.getItem('mapsKey') || '';
   if (!mapsKey) { show('#keySetup'); return; }
   startApp();
@@ -288,6 +296,7 @@ function renderMarkers(){
   const seen = new Set();
   for (const p of places) {
     if (!isFinite(p.lat) || !isFinite(p.lng)) continue;
+    if (activeCat !== 'הכל' && p.cat !== activeCat) continue;
     seen.add(p.id);
     let m = markers.get(p.id);
     const color = catOf(p.cat).c;
@@ -298,7 +307,7 @@ function renderMarkers(){
 }
 function fitAll(){
   if (!map) return;
-  const pts = places.filter(p => isFinite(p.lat) && isFinite(p.lng));
+  const pts = places.filter(p => isFinite(p.lat) && isFinite(p.lng) && (activeCat === 'הכל' || p.cat === activeCat));
   if (!pts.length) return;
   if (pts.length === 1) { map.setCenter({ lat: pts[0].lat, lng: pts[0].lng }); map.setZoom(15); return; }
   const b = new gm.LatLngBounds(); pts.forEach(p => b.extend({ lat: p.lat, lng: p.lng })); map.fitBounds(b, 60);
@@ -381,9 +390,9 @@ $('#hereBtn').onclick = () => {
 function render(){
   $('#count').textContent = places.length ? `· ${places.length}` : '';
   renderMarkers();
-  const cats = ['הכל', ...allCats().map(c => c.n).filter(n => places.some(p => p.cat === n))];
+  const cats = ['הכל', ...allCats().filter(c => c.custom || places.some(p => p.cat === c.n)).map(c => c.n)];
   if (!cats.includes(activeCat)) activeCat = 'הכל';
-  $('#chips').innerHTML = cats.map(n => `<button type="button" aria-pressed="${n===activeCat}" data-c="${esc(n)}">${n==='הכל'?'הכל':`<span class="dot" style="background:${catOf(n).c}"></span>${esc(n)}`} (${n==='הכל'?places.length:places.filter(p=>p.cat===n).length})</button>`).join('');
+  $('#chips').innerHTML = cats.map(n => `<button type="button" aria-pressed="${n===activeCat}" data-c="${esc(n)}">${n==='הכל'?'הכל':`${catOf(n).e} ${esc(n)}`} (${n==='הכל'?places.length:places.filter(p=>p.cat===n).length})</button>`).join('');
   const f = $('#filterQ').value.trim().toLowerCase();
   const list = places.filter(p => (activeCat==='הכל' || p.cat===activeCat) &&
     (!f || [p.name,p.address,p.note,p.cat].some(x => (x||'').toLowerCase().includes(f))));
@@ -397,7 +406,7 @@ function render(){
       ${p.note ? `<small style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.note)}</small>` : ''}</span></button>`;
   }).join('') : `<p class="empty">${places.length ? 'אין תוצאות' : 'עוד לא שמרת מקומות. חפש מקום למעלה או לחץ "שמור איפה שאני".'}</p>`;
 }
-$('#chips').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; activeCat = b.dataset.c; render(); };
+$('#chips').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; activeCat = b.dataset.c; render(); if (activeCat !== 'הכל') fitAll(); };
 $('#filterQ').oninput = render;
 $('#list').onclick = e => { const b = e.target.closest('.card'); if (b) openExisting(b.dataset.id); };
 function setTab(t){
@@ -409,13 +418,27 @@ $('#tabMap').onclick = () => setTab('map'); $('#tabList').onclick = () => setTab
 /* ---------- place form ---------- */
 let draft = null, draftPhotos = [], removedPhotos = [];
 function fillCats(sel){
-  $('#fCat').innerHTML = allCats().map(c => `<option value="${esc(c.n)}">${c.e} ${esc(c.n)}</option>`).join('');
-  $('#fCat').value = sel;
+  if (sel !== undefined && draft) draft.cat = sel;
+  const cur = draft ? draft.cat : sel;
+  $('#fCats').innerHTML = allCats().map(c => `<button type="button" data-cat="${esc(c.n)}" aria-pressed="${c.n===cur}">${c.e} ${esc(c.n)}</button>`).join('')
+    + `<button type="button" class="add" data-newcat="1">+ קטגוריה חדשה</button>`;
 }
+$('#fCats').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  e.preventDefault();
+  if (b.dataset.newcat) { openCatEditor(null, n => fillCats(n)); return; }
+  fillCats(b.dataset.cat);
+});
 function drawStars(){
-  $('#fStars').innerHTML = [1,2,3,4,5].map(i => `<button type="button" data-s="${i}" class="${i<=draft.rating?'on':''}" aria-label="${i} כוכבים">★</button>`).join('');
+  const r = draft.rating || 0;
+  if (!$('#fStars').children.length) $('#fStars').innerHTML = [1,2,3,4,5].map(i => `<button type="button" data-s="${i}" role="radio" aria-label="${i} כוכבים">★</button>`).join('');
+  for (const b of $('#fStars').children) { const i = +b.dataset.s; b.classList.toggle('on', i <= r); b.setAttribute('aria-checked', i === r); }
 }
-$('#fStars').onclick = e => { const b = e.target.closest('button[data-s]'); if (!b) return; const s = +b.dataset.s; draft.rating = draft.rating === s ? 0 : s; drawStars(); };
+$('#fStars').addEventListener('click', e => {
+  const b = e.target.closest('button[data-s]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const s = +b.dataset.s; draft.rating = draft.rating === s ? 0 : s; drawStars();
+});
 function drawPhotos(){
   $('#fPhotos').innerHTML = draftPhotos.map((ph, i) => `<figure><img src="${esc(ph.data)}" alt=""><button type="button" data-rm="${i}" aria-label="הסר">✕</button></figure>`).join('');
 }
@@ -450,15 +473,6 @@ async function loadPhotos(p){
 }
 function openExisting(id){ const p = places.find(x => x.id === id); if (p) openForm(p); }
 $('#fCancel').onclick = () => $('#placeDlg').close();
-$('#newCat').onclick = async () => {
-  const n = (prompt('שם הקטגוריה החדשה') || '').trim().slice(0, 30);
-  if (!n) return;
-  if (!allCats().some(c => c.n === n)) {
-    customCats.push(n);
-    try { await setDoc(doc(db, 'users', user.uid, 'settings', 'app'), { cats: customCats }, { merge: true }); } catch {}
-  }
-  fillCats(n);
-};
 $('#addPhoto').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = async () => {
   const files = [...$('#fileIn').files]; $('#fileIn').value = '';
@@ -502,7 +516,7 @@ $('#placeForm').onsubmit = async e => {
     for (const rid of removedPhotos) { try { await deleteDoc(doc(db, 'users', user.uid, 'photos', rid)); } catch {} }
     const thumb = draftPhotos.length ? await thumbOf(draftPhotos[0].data) : '';
     const data = {
-      name, cat: $('#fCat').value, note: $('#fNote').value.trim(), visited: $('#fDate').value,
+      name, cat: draft.cat || 'אחר', note: $('#fNote').value.trim(), visited: $('#fDate').value,
       rating: draft.rating || 0, address: draft.address || '', lat: draft.lat ?? null, lng: draft.lng ?? null,
       placeId: draft.placeId || '', gmapsUrl: draft.gmapsUrl || '', gphoto: draft.gphoto || '', shareUrl: draft.shareUrl || '',
       photoIds, thumb, created: draft.created || Date.now(), updated: Date.now()
@@ -540,3 +554,54 @@ $('#exportBtn').onclick = () => {
 };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ---------- categories ---------- */
+const EMOJIS = ['⭐','🍦','🍕','🍣','🍔','🌮','🥙','🍷','🍺','🎵','💃','❤️','🏛️','🖼️','🏊','⛰️','🏕️','🛍️','💈','🧘','🏋️','🐶','👶','🎂','✨','📍'];
+let catEditCb = null, catEditOld = null, catEmoji = '⭐';
+function drawEmojis(){ $('#catEmojis').innerHTML = EMOJIS.map(e => `<button type="button" data-e="${e}" aria-pressed="${e===catEmoji}">${e}</button>`).join(''); }
+$('#catEmojis').addEventListener('click', e => { const b = e.target.closest('button[data-e]'); if (!b) return; e.preventDefault(); catEmoji = b.dataset.e; drawEmojis(); });
+function openCatEditor(old, cb){
+  catEditCb = cb; catEditOld = old;
+  const c = old ? customCats.find(x => x.n === old) : null;
+  catEmoji = c ? c.e : '⭐';
+  $('#catTitle').textContent = old ? 'עריכת קטגוריה' : 'קטגוריה חדשה';
+  $('#catName').value = old || '';
+  drawEmojis();
+  $('#catDlg').showModal();
+  setTimeout(() => $('#catName').focus(), 50);
+}
+$('#catCancel').onclick = () => $('#catDlg').close();
+$('#catForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const n = $('#catName').value.trim().slice(0, 30);
+  if (!n) { $('#catName').focus(); return; }
+  if (DEFAULT_CATS.some(c => c.n === n) && !catEditOld) { $('#catDlg').close(); catEditCb && catEditCb(n); return; }
+  if (catEditOld) {
+    const c = customCats.find(x => x.n === catEditOld);
+    if (c) { c.n = n; c.e = catEmoji; }
+    if (catEditOld !== n) {
+      for (const p of places.filter(p => p.cat === catEditOld)) { try { await setDoc(doc(db, 'users', user.uid, 'places', p.id), { cat: n }, { merge: true }); } catch {} }
+      if (activeCat === catEditOld) activeCat = n;
+    }
+  } else if (!customCats.some(x => x.n === n)) customCats.push({ n, e: catEmoji });
+  else customCats.find(x => x.n === n).e = catEmoji;
+  saveCats();
+  $('#catDlg').close();
+  render(); drawCatsList();
+  catEditCb && catEditCb(n);
+});
+function drawCatsList(){
+  $('#catsList').innerHTML = customCats.length ? customCats.map(c => `<div class="catrow"><span>${esc(c.e)} ${esc(c.n)} <small class="msg">(${places.filter(p=>p.cat===c.n).length})</small></span><button type="button" data-edit="${esc(c.n)}">✏️ שנה</button><button type="button" data-del="${esc(c.n)}">🗑️</button></div>`).join('') : '<p class="msg">עוד אין לך קטגוריות משלך.</p>';
+}
+$('#catsBtn').onclick = () => { $('#menuDlg').close(); drawCatsList(); $('#catsDlg').showModal(); };
+$('#catsClose').onclick = () => $('#catsDlg').close();
+$('#catsAdd').onclick = () => openCatEditor(null, null);
+$('#catsList').addEventListener('click', async e => {
+  const ed = e.target.closest('button[data-edit]'); if (ed) { openCatEditor(ed.dataset.edit, null); return; }
+  const del = e.target.closest('button[data-del]'); if (!del) return;
+  const n = del.dataset.del, cnt = places.filter(p => p.cat === n).length;
+  if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = cnt ? `למחוק? ${cnt} מקומות יעברו ל"אחר"` : 'בטוח?'; return; }
+  customCats = customCats.filter(x => x.n !== n);
+  for (const p of places.filter(p => p.cat === n)) { try { await setDoc(doc(db, 'users', user.uid, 'places', p.id), { cat: 'אחר' }, { merge: true }); } catch {} }
+  saveCats(); render(); drawCatsList();
+});
