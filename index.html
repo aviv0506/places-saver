@@ -44,6 +44,14 @@ header button{background:rgba(255,255,255,.18);border:0;color:inherit;min-height
 #sugg button{display:block;width:100%;text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 14px;background:transparent}
 #sugg button:last-child{border-bottom:0}
 #sugg small{display:block;color:var(--soft)}
+.picklist{display:flex;flex-direction:column;gap:8px}
+.picklist button{text-align:start;padding:10px 14px;height:auto}
+.picklist small{display:block;color:var(--soft)}
+.help ol{margin:0;padding-inline-start:22px;display:flex;flex-direction:column;gap:8px}
+.help h3{margin:6px 0 0;font-size:17px}
+.help small{color:var(--soft)}
+.help code{word-break:break-all;background:var(--bg);padding:2px 6px;border-radius:6px;font-size:14px}
+.help #copyShareUrl{min-height:36px;margin-top:6px}
 .tabs{display:flex;gap:6px;padding:8px 12px 0}
 .tabs button{flex:1;border-radius:12px 12px 0 0;border-bottom:0}
 .tabs button[aria-selected=true]{background:var(--deep);color:#fff;border-color:var(--deep)}
@@ -99,6 +107,7 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   <p>שמור מסעדות, חופים ובתי קפה שהיית בהם, עם הערה, תמונות ודירוג. הכל נשמר בחשבון שלך.</p>
   <button class="pri" id="signinBtn" type="button">התחבר עם Google</button>
   <p id="signinMsg" class="msg"></p>
+  <p id="signinShare" class="msg hidden">📍 קיבלתי מקום מגוגל מפס. אחרי ההתחברות הוא ייפתח לשמירה.</p>
 </section>
 
 <section id="keySetup" class="screen hidden">
@@ -176,10 +185,43 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
 <dialog id="menuDlg"><div class="sheet">
   <h2>הגדרות</h2>
   <p class="msg" id="whoami"></p>
+  <button type="button" id="helpShareBtn">📲 הוספה מגוגל מפס באייפון</button>
   <button type="button" id="exportBtn">⬇️ גיבוי (הורד קובץ)</button>
   <button type="button" id="changeKey">🔑 החלף מפתח Google Maps</button>
   <button type="button" id="signoutBtn">התנתק</button>
   <button type="button" class="ghost" id="menuClose">סגור</button>
+</div></dialog>
+
+<dialog id="pickDlg"><div class="sheet">
+  <h2>איזה מהם?</h2>
+  <p class="msg">מצאתי כמה מקומות מתאימים. בחר את הנכון:</p>
+  <div id="pickList" class="picklist"></div>
+  <button type="button" class="ghost" id="pickClose">ביטול</button>
+</div></dialog>
+
+<dialog id="helpDlg"><div class="sheet help">
+  <h2>📲 שמירה ישר מגוגל מפס</h2>
+  <p class="msg">בונים פעם אחת קיצור באפליקציית <b>קיצורים</b> (Shortcuts), ומאז: בגוגל מפס ← שתף ← "שמור במקומות שלי", והמקום נפתח כאן עם הכל מוכן. אתה רק מוסיף קטגוריה, הערה, תמונות ודירוג.</p>
+  <h3>בונים את הקיצור (פעם אחת)</h3>
+  <ol>
+    <li>פתח את אפליקציית <b>קיצורים</b> ← לחץ <b>+</b> למעלה.</li>
+    <li>לחץ על <b>ⓘ</b> (או על החץ ליד השם) ← הפעל <b>הצג בגיליון השיתוף</b> <small>(Show in Share Sheet)</small>.</li>
+    <li>בשורה שנוצרה למעלה "קבל … מ…" השאר רק <b>טקסט</b> ו-<b>כתובות URL</b> <small>(Text, URLs)</small>.</li>
+    <li>חפש פעולה <b>URL</b> והוסף <b>קידוד URL</b> <small>(URL Encode)</small>. ודא שהיא מקודדת את <b>קלט הקיצור</b> <small>(Shortcut Input)</small>.</li>
+    <li>הוסף פעולה <b>URL</b>, הדבק בה את הכתובת:<br>
+      <code dir="ltr">https://aviv0506.github.io/places-saver/?share=</code>
+      <button type="button" id="copyShareUrl">📋 העתק כתובת</button><br>
+      ומיד אחרי ה-<code>=</code> הוסף את המשתנה <b>טקסט מקודד</b> <small>(URL Encoded Text)</small>.</li>
+    <li>הוסף פעולה <b>פתח כתובות URL</b> <small>(Open URLs)</small>.</li>
+    <li>קרא לקיצור <b>שמור במקומות שלי</b> ← סיום.</li>
+  </ol>
+  <h3>משתמשים בו</h3>
+  <ol>
+    <li>בגוגל מפס פתח מקום ← <b>שתף</b>.</li>
+    <li>גלול בשורת האפליקציות/הפעולות ובחר <b>שמור במקומות שלי</b>. לא רואה? לחץ <b>ערוך פעולות</b> <small>(Edit Actions)</small> והוסף אותו למועדפים.</li>
+    <li>האתר נפתח בספארי עם המקום. בפעם הראשונה תתבקש להתחבר שם עם אותו חשבון Google.</li>
+  </ol>
+  <button type="button" class="pri" id="helpClose">הבנתי</button>
 </div></dialog>
 
 <script type="module" src="app.js"></script>

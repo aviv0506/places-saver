@@ -3,6 +3,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc }
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { parseShare, hasCity, normName } from './share-parse.js';
 
 /* Firebase web config: public identifiers, protected by Firestore rules (owner-only). */
 const firebaseConfig = {
@@ -47,6 +48,7 @@ function guessCat(types=[]){ for (const c of DEFAULT_CATS) if (c.t.some(t => typ
 function gmapsLink(p){
   if (p.gmapsUrl) return p.gmapsUrl;
   if (p.placeId) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name||'place')}&query_place_id=${encodeURIComponent(p.placeId)}`;
+  if (p.shareUrl && /^https:\/\//.test(p.shareUrl)) return p.shareUrl;
   return `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
 }
 
@@ -54,6 +56,32 @@ function gmapsLink(p){
 let user = null, places = [], photoCache = new Map(), unsub = null;
 let mapsKey = '', gm = null, map = null, markers = new Map(), geocoder = null, sessionToken = null;
 let activeCat = 'הכל';
+
+/* ---------- shared from Google Maps (iPhone Shortcut) ---------- */
+// The Shortcut opens ?share=<text>. Keep it through sign-in / key setup, then clear it from the address.
+const SHARE_KEY = 'pendingShare';
+(function captureShare(){
+  let txt = '';
+  try {
+    const qs = new URLSearchParams(location.search);
+    txt = qs.get('share') || qs.get('text') || qs.get('url') || '';
+    if (txt || qs.has('share') || qs.has('text') || qs.has('url')) {
+      for (const k of ['share','text','url']) qs.delete(k);
+      const rest = qs.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    }
+  } catch {}
+  if (txt) { try { localStorage.setItem(SHARE_KEY, JSON.stringify({ t: txt, at: Date.now() })); } catch { window.__share = txt; } }
+})();
+function takeShare(){
+  let v = window.__share || ''; window.__share = '';
+  try {
+    const raw = localStorage.getItem(SHARE_KEY);
+    if (raw) { localStorage.removeItem(SHARE_KEY); const o = JSON.parse(raw); if (o && Date.now() - o.at < 30*60*1000) v = o.t; }
+  } catch {}
+  return v;
+}
+function hasPendingShare(){ try { return !!localStorage.getItem(SHARE_KEY) || !!window.__share; } catch { return !!window.__share; } }
 
 /* ---------- auth ---------- */
 const provider = new GoogleAuthProvider();
@@ -72,7 +100,7 @@ getRedirectResult(auth).catch(e => { $('#signinMsg').textContent = 'ההתחבר
 onAuthStateChanged(auth, async u => {
   user = u;
   if (unsub) { unsub(); unsub = null; }
-  if (!u) { show('#signin'); return; }
+  if (!u) { show('#signin'); $('#signinShare').classList.toggle('hidden', !hasPendingShare()); return; }
   show('#loading');
   $('#whoami').textContent = u.email || '';
   const settingsRef = doc(db, 'users', u.uid, 'settings', 'app');
@@ -106,12 +134,62 @@ async function startApp(){
   if (started) return; started = true;
   try { await loadMaps(mapsKey); } catch (e) { toast('המפה לא נטענה. בדוק את המפתח בהגדרות.'); console.error(e); }
   const col = collection(db, 'users', user.uid, 'places');
+  let first = true;
   unsub = onSnapshot(col, snap => {
     places = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     places.sort((a,b) => (b.visited||'').localeCompare(a.visited||'') || (b.created||0) - (a.created||0));
     render();
-  }, e => { console.error(e); toast('שגיאה בטעינת המקומות'); });
+    if (first) { first = false; handleShare(); }
+  }, e => { console.error(e); toast('שגיאה בטעינת המקומות'); if (first) { first = false; handleShare(); } });
 }
+window.addEventListener('pageshow', e => { if (e.persisted && started && gm) handleShare(); });
+
+let sharing = false;
+async function handleShare(){
+  if (sharing) return;
+  const txt = takeShare(); if (!txt) return;
+  const s = parseShare(txt);
+  if (!s) { toast('לא זיהיתי מקום במה ששותף'); return; }
+  if (!gm) { toast('המפה לא נטענה, אי אפשר לאתר את המקום'); return; }
+  sharing = true;
+  const extra = { shareUrl: s.link };
+  try {
+    if (s.placeId) { await openFromPlace(new gm.places.Place({ id: s.placeId }), extra); return; }
+    if (!s.query) {
+      if (s.lat != null) { await openNewAt(s.lat, s.lng, { ...extra }); return; }
+      toast('גוגל שלח רק קישור בלי שם. חפש את המקום כאן למעלה.');
+      pendingShareUrl = s.link; $('#q').focus(); return;
+    }
+    toast('מחפש את "' + (s.name || s.query) + '"…');
+    const req = { textQuery: s.query, fields: FIELDS, language: 'he', region: 'il', maxResultCount: 5 };
+    if (s.lat != null) req.locationBias = { center: { lat: s.lat, lng: s.lng }, radius: 300 };
+    else if (!hasCity(s.query)) req.locationBias = { center: { lat: 32.0853, lng: 34.7818 }, radius: 40000 };
+    let found = [];
+    try { ({ places: found } = await gm.places.Place.searchByText(req)); } catch (e) { console.error(e); }
+    found = found || [];
+    if (!found.length) {
+      if (s.lat != null) { await openNewAt(s.lat, s.lng, { ...extra, name: s.name }); return; }
+      toast('לא מצאתי את המקום. חפש אותו כאן למעלה.');
+      pendingShareUrl = s.link; $('#q').value = s.name || s.query; $('#q').focus(); runSearch(); return;
+    }
+    const exact = s.name ? found.filter(p => normName(p.displayName) === normName(s.name)) : [];
+    if (found.length === 1) { await openFromPlace(found[0], extra); return; }
+    if (exact.length === 1) { await openFromPlace(exact[0], extra); return; }
+    pickPlace(exact.length > 1 ? exact : found, extra);
+  } finally { sharing = false; }
+}
+let pendingShareUrl = '';
+function pickPlace(list, extra){
+  const box = $('#pickList');
+  box.innerHTML = list.map((p, i) =>
+    `<button type="button" data-i="${i}"><b>${esc(p.displayName)}</b><small>${esc(p.formattedAddress || '')}</small></button>`).join('');
+  box.onclick = e => {
+    const b = e.target.closest('button[data-i]'); if (!b) return;
+    $('#pickDlg').close(); openFromPlace(list[+b.dataset.i], extra);
+  };
+  $('#pickDlg').showModal();
+}
+$('#pickClose').onclick = () => $('#pickDlg').close();
 
 /* ---------- Google Maps ---------- */
 function loadMaps(key){
@@ -196,12 +274,17 @@ async function runSearch(){
 }
 const FIELDS = ['id','displayName','formattedAddress','location','types','photos','googleMapsURI'];
 async function openFromPlaceId(id){ openFromPlace(new gm.places.Place({ id })); }
-async function openFromPlace(place){
+async function openFromPlace(place, extra = {}){
+  if (!extra.shareUrl && pendingShareUrl) { extra = { ...extra, shareUrl: pendingShareUrl }; }
+  pendingShareUrl = '';
   try {
     await place.fetchFields({ fields: FIELDS });
     sessionToken = null;
     const existing = places.find(p => p.placeId && p.placeId === place.id);
-    if (existing) { openExisting(existing.id); toast('המקום הזה כבר שמור אצלך'); return; }
+    if (existing) {
+      if (map && isFinite(existing.lat)) map.panTo({ lat: existing.lat, lng: existing.lng });
+      openExisting(existing.id); toast('המקום הזה כבר שמור אצלך, אפשר לערוך'); return;
+    }
     const lat = place.location.lat(), lng = place.location.lng();
     if (map) { map.panTo({ lat, lng }); if (map.getZoom() < 15) map.setZoom(16); }
     let gphoto = '';
@@ -209,14 +292,15 @@ async function openFromPlace(place){
     openForm({
       id: null, name: place.displayName || '', address: place.formattedAddress || '', lat, lng,
       placeId: place.id, gmapsUrl: place.googleMapsURI || '', gphoto, cat: guessCat(place.types || []),
-      rating: 0, visited: today(), note: '', photoIds: []
+      rating: 0, visited: today(), note: '', photoIds: [], shareUrl: extra.shareUrl || ''
     });
   } catch (e) { console.error(e); toast('לא הצלחתי לטעון את פרטי המקום'); }
 }
-async function openNewAt(lat, lng){
+async function openNewAt(lat, lng, extra = {}){
   let address = '';
   try { const r = await geocoder.geocode({ location: { lat, lng }, language: 'he' }); address = r.results?.[0]?.formatted_address || ''; } catch {}
-  openForm({ id: null, name: '', address, lat, lng, placeId: '', gmapsUrl: '', gphoto: '', cat: 'אחר', rating: 0, visited: today(), note: '', photoIds: [] });
+  if (map) { map.panTo({ lat, lng }); if (map.getZoom() < 15) map.setZoom(16); }
+  openForm({ id: null, name: extra.name || '', address, lat, lng, placeId: '', gmapsUrl: '', gphoto: '', cat: 'אחר', rating: 0, visited: today(), note: '', photoIds: [], shareUrl: extra.shareUrl || '' });
 }
 $('#hereBtn').onclick = () => {
   if (!navigator.geolocation) { toast('אין גישה למיקום בדפדפן הזה'); return; }
@@ -357,7 +441,7 @@ $('#placeForm').onsubmit = async e => {
     const data = {
       name, cat: $('#fCat').value, note: $('#fNote').value.trim(), visited: $('#fDate').value,
       rating: draft.rating || 0, address: draft.address || '', lat: draft.lat ?? null, lng: draft.lng ?? null,
-      placeId: draft.placeId || '', gmapsUrl: draft.gmapsUrl || '', gphoto: draft.gphoto || '',
+      placeId: draft.placeId || '', gmapsUrl: draft.gmapsUrl || '', gphoto: draft.gphoto || '', shareUrl: draft.shareUrl || '',
       photoIds, thumb, created: draft.created || Date.now(), updated: Date.now()
     };
     await setDoc(doc(db, 'users', user.uid, 'places', id), data);
@@ -378,6 +462,12 @@ $('#fDelete').onclick = async () => {
 /* ---------- menu ---------- */
 $('#menuBtn').onclick = () => $('#menuDlg').showModal();
 $('#menuClose').onclick = () => $('#menuDlg').close();
+$('#helpShareBtn').onclick = () => { $('#menuDlg').close(); $('#helpDlg').showModal(); };
+$('#helpClose').onclick = () => $('#helpDlg').close();
+$('#copyShareUrl').onclick = async () => {
+  const t = 'https://aviv0506.github.io/places-saver/?share=';
+  try { await navigator.clipboard.writeText(t); toast('הועתק ✓'); } catch { prompt('העתק את הכתובת:', t); }
+};
 $('#signoutBtn').onclick = async () => { $('#menuDlg').close(); try { localStorage.removeItem('mapsKey'); } catch {} await signOut(auth); location.reload(); };
 $('#exportBtn').onclick = () => {
   const data = JSON.stringify({ exported: new Date().toISOString(), places: places.map(({ thumb, ...p }) => p) }, null, 2);
