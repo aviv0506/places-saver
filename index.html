@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>שומר מקומות</title>
 <meta name="theme-color" content="#0b5d6b">
+<meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="מקומות">
@@ -95,12 +96,30 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
 .actions button,.actions a{flex:1}
 a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);text-decoration:none;color:inherit;padding:0 14px}
 .danger{color:#c0392b}
+#errBox{position:fixed;inset-inline:12px;top:calc(env(safe-area-inset-top) + 12px);z-index:200;background:#fff3f0;color:#7a1c0c;border:1px solid #f0b3a6;border-radius:12px;padding:12px 14px;font-size:14px;text-align:start;white-space:pre-wrap;word-break:break-word}
+#errBox button{margin-top:8px;min-height:36px;background:#c0392b;color:#fff;border:0}
 .toast{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 90px);left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:100;font-size:15px}
 </style>
 </head>
 <body>
 
-<section id="loading" class="screen"><p>טוען…</p></section>
+<section id="loading" class="screen"><h1>📍 שומר מקומות</h1><p>טוען…</p><p id="slowMsg" class="hidden">זה לוקח יותר מדי זמן.<br><button type="button" class="pri" onclick="location.reload()">רענן</button></p></section>
+<div id="errBox" class="hidden"></div>
+<script>
+/* Show any failure on screen instead of a blank page. */
+(function(){
+  function showErr(msg){
+    var b=document.getElementById('errBox'); if(!b) return;
+    b.textContent='משהו השתבש בטעינה:\n'+msg+'\n';
+    var r=document.createElement('button'); r.type='button'; r.textContent='רענן'; r.onclick=function(){location.reload()};
+    b.appendChild(r); b.classList.remove('hidden');
+  }
+  window.__showErr=showErr;
+  window.addEventListener('error',function(e){ if(e && e.message) showErr(e.message+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':'')); else if(e && e.target && e.target.src) showErr('לא נטען: '+e.target.src); },true);
+  window.addEventListener('unhandledrejection',function(e){ var r=e&&e.reason; showErr((r&&(r.code||r.message))||String(r)); });
+  setTimeout(function(){ var l=document.getElementById('loading'); if(l && !l.classList.contains('hidden') && !window.__appReady) document.getElementById('slowMsg').classList.remove('hidden'); },12000);
+})();
+</script>
 
 <section id="signin" class="screen hidden">
   <h1>📍 שומר מקומות</h1>
@@ -224,6 +243,7 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   <button type="button" class="pri" id="helpClose">הבנתי</button>
 </div></dialog>
 
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=5"></script>
+<script nomodule>window.__showErr && window.__showErr("הדפדפן ישן מדי לאתר הזה. עדכן את האייפון או פתח בספארי.");</script>
 </body>
 </html>

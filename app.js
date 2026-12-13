@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc }
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { parseShare, hasCity, normName } from './share-parse.js';
+import { parseShare, hasCity, normName } from './share-parse.js?v=5';
 
 /* Firebase web config: public identifiers, protected by Firestore rules (owner-only). */
 const firebaseConfig = {
@@ -23,7 +23,7 @@ catch { db = initializeFirestore(fb, {}); }
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const show = id => { for (const s of ['#loading','#signin','#keySetup','#app']) $(s).classList.toggle('hidden', s !== id); };
+const show = id => { if (id !== '#loading') window.__appReady = true; for (const s of ['#loading','#signin','#keySetup','#app']) $(s).classList.toggle('hidden', s !== id); };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const fmtDate = s => { if (!s) return ''; const [y,m,d] = s.split('-'); return d ? `${+d}.${+m}.${y}` : s; };
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -105,7 +105,7 @@ onAuthStateChanged(auth, async u => {
   $('#whoami').textContent = u.email || '';
   const settingsRef = doc(db, 'users', u.uid, 'settings', 'app');
   let s = {};
-  try { const snap = await getDoc(settingsRef); s = snap.exists() ? snap.data() : {}; } catch {}
+  try { const snap = await Promise.race([getDoc(settingsRef), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]); s = snap.exists() ? snap.data() : {}; } catch {}
   customCats = Array.isArray(s.cats) ? s.cats : [];
   mapsKey = s.mapsKey || localStorage.getItem('mapsKey') || '';
   if (!mapsKey) { show('#keySetup'); return; }
