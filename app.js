@@ -374,7 +374,7 @@ function cityCountryFromAddress(addr){
   const parts = String(addr || '').split(',').map(x => x.trim()).filter(Boolean);
   if (parts.length < 2) return { city: '', country: parts.length === 1 && !/\d/.test(parts[0]) ? parts[0] : '' };
   const country = parts.at(-1);
-  const city = parts.at(-2).replace(/\b\d{5,7}\b/g, '').replace(/\s+/g, ' ').trim();
+  const city = parts.at(-2).replace(/\b\d{4,7}\b/g, '').replace(/\s+/g, ' ').trim();
   return { city: /^\d+$/.test(city) ? '' : city, country: /\d/.test(country) ? '' : country };
 }
 async function openFromPlaceId(id){ openFromPlace(new gm.places.Place({ id })); }
