@@ -38,6 +38,8 @@ export function parseShare(text){
   if (!t) return null;
   // If the whole thing still looks URL-encoded (no spaces, has %xx), decode once.
   if (!/\s/.test(t) && /%[0-9a-f]{2}/i.test(t) && !/^https?:\/\//i.test(t)) { try { t = decodeURIComponent(t); } catch {} }
+  // The iPhone Shortcut may send the short link without "https://".
+  t = t.replace(/(^|[\s(])((?:maps\.app\.goo\.gl|goo\.gl\/maps)\/)/gi, '$1https://$2');
   const urls = (t.match(URL_RE) || []).map(s => s.replace(/[),.;!?]+$/, ''));
   const mapsUrl = urls.find(s => /google\.[a-z.]+\/maps|maps\.google\.|maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs/i.test(s)) || urls[0] || '';
   res.link = /^https:\/\//i.test(mapsUrl) ? mapsUrl : '';

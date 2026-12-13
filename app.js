@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc }
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { parseShare, hasCity, normName } from './share-parse.js?v=6';
+import { parseShare, hasCity, normName } from './share-parse.js?v=7';
 
 /* Firebase web config: public identifiers, protected by Firestore rules (owner-only). */
 const firebaseConfig = {
@@ -65,8 +65,19 @@ const SHARE_KEY = 'pendingShare';
   try {
     const qs = new URLSearchParams(location.search);
     txt = qs.get('share') || qs.get('text') || qs.get('url') || '';
+    // A scheme-less short link (maps.app.goo.gl/XXXX) may arrive unencoded, with its own
+    // params (e.g. ?g_st=ic) split off into ours: put them back on the link.
+    const short = /^\s*(?:https?:\/\/)?((?:maps\.app\.goo\.gl|goo\.gl\/maps)\/\S*)\s*$/i.exec(txt);
+    let extra = '';
+    if (short) {
+      const ex = new URLSearchParams();
+      for (const [k, v] of qs) if (!['share','text','url'].includes(k)) ex.append(k, v);
+      extra = ex.toString();
+      txt = 'https://' + short[1] + (extra ? (short[1].includes('?') ? '&' : '?') + extra : '');
+    }
     if (txt || qs.has('share') || qs.has('text') || qs.has('url')) {
       for (const k of ['share','text','url']) qs.delete(k);
+      if (short) for (const k of [...new URLSearchParams(extra).keys()]) qs.delete(k);
       const rest = qs.toString();
       history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
     }
