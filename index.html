@@ -113,6 +113,28 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
 #errBox{position:fixed;inset-inline:12px;top:calc(env(safe-area-inset-top) + 12px);z-index:200;background:#fff3f0;color:#7a1c0c;border:1px solid #f0b3a6;border-radius:12px;padding:12px 14px;font-size:14px;text-align:start;white-space:pre-wrap;word-break:break-word}
 #errBox button{margin-top:8px;min-height:36px;background:#c0392b;color:#fff;border:0}
 .toast{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 90px);left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:100;font-size:15px}
+.greviews{margin:4px 0 10px}
+.greviews #gRevBtn{width:100%}
+.grating{margin:6px 0;font-size:16px}
+.grev{border-top:1px solid rgba(127,127,127,.25);padding:8px 0}
+.grev p{margin:4px 0 0;font-size:14px;line-height:1.45;white-space:pre-wrap}
+.grevh{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}
+.grevh img{width:24px;height:24px;border-radius:50%}
+.grevh .gst{color:#f5a623;letter-spacing:1px}
+.grevh small{opacity:.65}
+.gattr{font-size:12px;opacity:.75;margin:8px 0 0}
+.glogo{font-family:Roboto,Arial,sans-serif;font-weight:500;direction:ltr;unicode-bidi:isolate}
+.chipsrow{display:flex;align-items:center;background:var(--bg);border-bottom:1px solid var(--line)}
+.chipsrow .chips{flex:1;min-width:0;border-bottom:0}
+.filtbtn{flex:0 0 auto;margin-inline-end:12px;min-height:36px;border-radius:999px;font-size:14px;white-space:nowrap}
+.fchips{padding-top:6px}
+.fchips button{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.fsheet .seg{display:flex;flex-wrap:wrap;gap:6px}
+.fsheet .seg button{min-height:40px;border-radius:999px;font-size:15px}
+.fsheet .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.row2{display:flex;gap:10px}
+.row2 label{flex:1;min-width:0}
+.fsheet select,.fsheet input{width:100%;font-size:16px}
 </style>
 </head>
 <body>
@@ -172,7 +194,8 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
     <button type="button" role="tab" id="tabMap" aria-selected="true">🗺️ מפה</button>
     <button type="button" role="tab" id="tabList" aria-selected="false">📋 רשימה</button>
   </div>
-  <div class="chips" id="chips"></div>
+  <div class="chipsrow"><div class="chips" id="chips"></div><button type="button" id="filtBtn" class="filtbtn">⚙️ סינון</button></div>
+  <div class="chips fchips hidden" id="fchips"></div>
   <main>
     <div id="mapView">
       <div id="map"></div>
@@ -192,6 +215,7 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   <img id="fGphoto" class="gphoto hidden" alt="">
   <h2 id="fTitle">מקום חדש</h2>
   <p class="addr" id="fAddrShow"></p>
+  <div id="gRev" class="greviews hidden"><button type="button" id="gRevBtn">⭐ דירוג וביקורות מגוגל</button><div id="gRevBody"></div></div>
   <label>שם<input id="fName" required maxlength="120"></label>
   <div class="fld"><span>קטגוריה</span>
     <div class="catpick" id="fCats"></div>
@@ -214,6 +238,19 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   </div>
   <button type="button" class="ghost danger hidden" id="fDelete">מחק מקום</button>
 </form></dialog>
+
+<dialog id="filtDlg"><div class="sheet fsheet">
+  <h2>סינון ומיון</h2>
+  <div class="fld"><span>מיון</span><div class="seg" id="fsSort"></div></div>
+  <div class="fld"><span>תאריך ביקור</span><div class="row2"><label>מ-<input type="date" id="fsFrom"></label><label>עד<input type="date" id="fsTo"></label></div></div>
+  <div class="fld"><span>הדירוג שלי (לפחות)</span><div class="seg" id="fsStars"></div></div>
+  <div class="row2"><label>עיר<select id="fsCity"></select></label><label>מדינה<select id="fsCountry"></select></label></div>
+  <div class="fld"><span>רמת מחיר (מגוגל)</span><div class="seg" id="fsPrice"></div></div>
+  <div class="actions">
+    <button type="button" class="ghost" id="fsClear">נקה</button>
+    <button type="button" class="pri" id="fsApply">הצג</button>
+  </div>
+</div></dialog>
 
 <dialog id="menuDlg"><div class="sheet">
   <h2>הגדרות</h2>
@@ -276,7 +313,7 @@ a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;bor
   <button type="button" class="pri" id="helpClose">הבנתי</button>
 </div></dialog>
 
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=11"></script>
 <script nomodule>window.__showErr && window.__showErr("הדפדפן ישן מדי לאתר הזה. עדכן את האייפון או פתח בספארי.");</script>
 </body>
 </html>
