@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc }
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { parseShare, hasCity, normName } from './share-parse.js?v=5';
+import { parseShare, hasCity, normName } from './share-parse.js?v=6';
 
 /* Firebase web config: public identifiers, protected by Firestore rules (owner-only). */
 const firebaseConfig = {
@@ -154,6 +154,19 @@ async function handleShare(){
   sharing = true;
   const extra = { shareUrl: s.link };
   try {
+    // iPhone Google Maps often shares only a maps.app.goo.gl link: ask our resolver what it points to.
+    if (s.link && SHORT_LINK_RE.test(s.link) && (!s.name || s.lat == null)) {
+      const busy = loadingToast('מאתר את המקום…');
+      const r = await resolveShort(s.link);
+      busy.remove();
+      if (r) {
+        if (!s.name && r.name) s.name = r.name;
+        if (!s.address && r.address) s.address = r.address;
+        if (s.lat == null && r.lat != null) { s.lat = r.lat; s.lng = r.lng; }
+        if (!s.placeId && r.placeId) s.placeId = r.placeId;
+        s.query = [s.name, s.address].filter(Boolean).join(', ') || r.query || '';
+      }
+    }
     if (s.placeId) { await openFromPlace(new gm.places.Place({ id: s.placeId }), extra); return; }
     if (!s.query) {
       if (s.lat != null) { await openNewAt(s.lat, s.lng, { ...extra }); return; }
@@ -174,11 +187,36 @@ async function handleShare(){
     }
     const exact = s.name ? found.filter(p => normName(p.displayName) === normName(s.name)) : [];
     if (found.length === 1) { await openFromPlace(found[0], extra); return; }
+    // We know where the shared place is: take the result standing right there.
+    if (s.lat != null) {
+      const near = found.map(p => ({ p, d: p.location ? distM(s.lat, s.lng, p.location.lat(), p.location.lng()) : 1e9 })).sort((a, b) => a.d - b.d);
+      if (near[0].d < 80 && (near.length < 2 || near[1].d - near[0].d > 15 || exact.length === 1)) {
+        await openFromPlace(exact.length === 1 && near.some(x => x.p === exact[0] && x.d < 80) ? exact[0] : near[0].p, extra); return;
+      }
+    }
     if (exact.length === 1) { await openFromPlace(exact[0], extra); return; }
     pickPlace(exact.length > 1 ? exact : found, extra);
   } finally { sharing = false; }
 }
 let pendingShareUrl = '';
+const RESOLVER = 'https://places-saver-resolver.avivsabati.workers.dev/';
+const SHORT_LINK_RE = /^https:\/\/(maps\.app\.goo\.gl\/|goo\.gl\/maps\/|g\.co\/kgs\/)/i;
+async function resolveShort(link){
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const r = await fetch(RESOLVER + '?u=' + encodeURIComponent(link), { signal: ctl.signal });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && !j.error ? j : null;
+  } catch (e) { console.error(e); return null; }
+  finally { clearTimeout(tm); }
+}
+function loadingToast(t){ const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.append(el); return el; }
+function distM(a, b, c, d){
+  const R = 6371000, r = x => x * Math.PI / 180;
+  const h = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
 function pickPlace(list, extra){
   const box = $('#pickList');
   box.innerHTML = list.map((p, i) =>
