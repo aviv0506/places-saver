@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc }
   from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { parseShare, hasCity, normName } from './share-parse.js?v=7';
+import { parseShare, hasCity, normName, parseMapsUrl, isOpaque, isPlaceId } from './share-parse.js?v=8';
 
 /* Firebase web config: public identifiers, protected by Firestore rules (owner-only). */
 const firebaseConfig = {
@@ -171,6 +171,16 @@ async function handleShare(){
       const r = await resolveShort(s.link);
       busy.remove();
       if (r) {
+        // Never trust a code as a name; re-read the final Google URL ourselves (handles Google's bot-check redirect).
+        for (const k of ['name', 'query']) if (r[k] && isOpaque(r[k])) { if (!r.placeId && isPlaceId(r[k])) r.placeId = r[k]; r[k] = ''; }
+        if (r.finalUrl) {
+          const f = parseMapsUrl(r.finalUrl);
+          if (!r.name && f.name) r.name = f.name;
+          if (!r.address && f.address) r.address = f.address;
+          if (r.lat == null && f.lat != null) { r.lat = f.lat; r.lng = f.lng; }
+          if (!r.placeId && f.placeId) r.placeId = f.placeId;
+          if (!r.query && f.query) r.query = f.query;
+        }
         if (!s.name && r.name) s.name = r.name;
         if (!s.address && r.address) s.address = r.address;
         if (s.lat == null && r.lat != null) { s.lat = r.lat; s.lng = r.lng; }
@@ -178,7 +188,11 @@ async function handleShare(){
         s.query = [s.name, s.address].filter(Boolean).join(', ') || r.query || '';
       }
     }
-    if (s.placeId) { await openFromPlace(new gm.places.Place({ id: s.placeId }), extra); return; }
+    if (isOpaque(s.name)) { if (!s.placeId && isPlaceId(s.name)) s.placeId = s.name; s.name = ''; s.query = s.address || ''; }
+    if (s.placeId) {
+      try { await openFromPlace(new gm.places.Place({ id: s.placeId }), extra); return; }
+      catch (e) { console.error(e); if (!s.query && s.lat == null) { toast('לא מצאתי את המקום. חפש אותו כאן למעלה.'); pendingShareUrl = s.link; $('#q').focus(); return; } }
+    }
     if (!s.query) {
       if (s.lat != null) { await openNewAt(s.lat, s.lng, { ...extra }); return; }
       toast('גוגל שלח רק קישור בלי שם. חפש את המקום כאן למעלה.');

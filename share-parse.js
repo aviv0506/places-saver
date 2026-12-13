@@ -9,9 +9,25 @@ function num(s){ const n = parseFloat(s); return isFinite(n) ? n : null; }
 function validLatLng(lat, lng){ return lat != null && lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0); }
 function decodePart(s){ try { return decodeURIComponent(s.replace(/\+/g, ' ')); } catch { return s.replace(/\+/g, ' '); } }
 
+// Google sometimes answers with a bot check (/sorry/) or consent page; the real Maps URL is in ?continue=.
+export function unwrapGoogleUrl(raw){
+  for (let i = 0; i < 3; i++) {
+    let u; try { u = new URL(raw); } catch { return raw; }
+    const c = u.searchParams.get('continue');
+    if (c && (/^\/sorry\//.test(u.pathname) || /^consent\./i.test(u.hostname))) { raw = c; continue; }
+    break;
+  }
+  return raw;
+}
+const PID_RE = /^(ChIJ|Ej|Gh|Ei|Eh)[A-Za-z0-9_-]{10,}$/;
+// A long code with no spaces (place ID or Google token) is never a name.
+export function isOpaque(s){ return /^[A-Za-z0-9_-]{20,}$/.test(String(s || '').trim()); }
+export function isPlaceId(s){ return PID_RE.test(String(s || '').trim()); }
+
 // Reads what a Google Maps URL itself tells us.
 export function parseMapsUrl(raw){
-  const out = { name: '', lat: null, lng: null, placeId: '', query: '' };
+  const out = { name: '', address: '', lat: null, lng: null, placeId: '', query: '' };
+  raw = unwrapGoogleUrl(raw);
   let u; try { u = new URL(raw); } catch { return out; }
   const p = u.searchParams;
   out.placeId = p.get('query_place_id') || p.get('place_id') || '';
@@ -27,7 +43,15 @@ export function parseMapsUrl(raw){
     if (mq) { if (out.lat == null && validLatLng(num(mq[1]), num(mq[2]))) { out.lat = num(mq[1]); out.lng = num(mq[2]); } }
     else out.query = q.trim();
   }
+  // ?q=place_id:XXXX
+  const mq2 = out.query.match(/^place_id:(\S+)$/i);
+  if (mq2) { if (!out.placeId) out.placeId = mq2[1]; out.query = ''; }
+  for (const seg of u.pathname.split('/')) { const d = decodePart(seg); if (!out.placeId && isPlaceId(d)) out.placeId = d; }
+  if (out.name && (isOpaque(out.name) || isPlaceId(out.name))) { if (!out.placeId && isPlaceId(out.name)) out.placeId = out.name; out.name = ''; }
+  if (out.query && isOpaque(out.query)) { if (!out.placeId && isPlaceId(out.query)) out.placeId = out.query; out.query = ''; }
   if (out.name && /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/.test(out.name)) out.name = '';
+  // "?q=Name, street 9, city": first part is the name, rest the address.
+  if (!out.name && out.query) { const parts = out.query.split(/\s*,\s*/); out.name = parts[0]; out.address = parts.slice(1).join(', '); }
   return out;
 }
 
